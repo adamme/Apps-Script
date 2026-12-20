@@ -1,0 +1,86 @@
+/* 
+//https://developers.google.com/apps-script/reference/calendar
+
+1. open https://script.google.com/home
+2. create a new project
+3. paste the code attached in the thread, edit the condition to your needs, save
+4. run a test execution (confirm access permission)
+5. go back to https://script.google.com/home
+6. clock the 3 dots on the right side of the project > Triggers
+7. Add Trigger
+8. event source: from calendar - calendar details: calendar updated
+*/
+
+
+/*
+Summary
+  • Looks ahead 14 days from today to find events in the specified calendar (user@company.com).
+	•	Matches event titles against your rules:
+	•	Avoids quota errors by remembering which events it’s already colored:
+	•	Stores each processed event’s ID, chosen color, and end time in PropertiesService.
+	•	Skips calling setColor() if the event’s color is already correct.
+	•	Automatically cleans old entries from storage when an event’s end date is before today.
+	•	Runs safely on a “calendar updated” trigger without repeatedly writing to the same events, keeping within Google Calendar’s write limits.
+*/
+
+
+function ColorEvents() {
+  var today = new Date();
+  var nextweek = new Date();
+  nextweek.setDate(nextweek.getDate() + 14);
+
+  var userProperties = PropertiesService.getUserProperties();
+  var storedData = JSON.parse(userProperties.getProperty('eventColors') || '{}');
+
+  var calendars = CalendarApp.getCalendarsByName("email.address@domain.com");
+
+  // Cleanup old events (ended before today)
+  for (var eventId in storedData) {
+    if (storedData[eventId].end && new Date(storedData[eventId].end) < today) {
+      delete storedData[eventId];
+    }
+  }
+
+  calendars.forEach(function(calendar) {
+    var events = calendar.getEvents(today, nextweek);
+
+    events.forEach(function(e) {
+      var eventId = e.getId();
+      var title = e.getTitle();
+      var currentColor = e.getColor();
+      var eventEnd = e.getEndTime();
+      var newColor = null;
+
+      // Decide target color
+      if (title.startsWith("Block") || title.startsWith("Busy") || title.startsWith("OOO") ||
+          title.startsWith("Lunch") || title.startsWith("No Meeting") || title.startsWith("Tickets and Emails")) {
+        newColor = CalendarApp.EventColor.GRAY;
+      } 
+      else if (title.startsWith("User /") || title.startsWith("User/") || title.startsWith("User|") || title.startsWith("User |") ||
+               title.endsWith("/ User") || title.endsWith("/User") || title.endsWith("|User") || title.endsWith("| User") || title.endsWith("1:1")) {
+        newColor = CalendarApp.EventColor.PALE_GREEN;
+      }
+
+      // Skip if no target color
+      if (!newColor) return;
+
+      // Skip if already processed and color is correct
+      if (storedData[eventId] && storedData[eventId].color === newColor) return;
+
+      // Skip if the color is already correct but just not recorded yet
+      if (currentColor === newColor && storedData[eventId] === undefined) {
+        storedData[eventId] = { color: newColor, end: eventEnd };
+        return;
+      }
+
+      // Change color and store
+      if (currentColor !== newColor) {
+        e.setColor(newColor);
+      }
+      storedData[eventId] = { color: newColor, end: eventEnd };
+    });
+  });
+
+  // Save updated data
+  userProperties.setProperty('eventColors', JSON.stringify(storedData));
+}
